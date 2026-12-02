@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone Collection</title>
+<style>
+  :root{
+    --bg:#f4f4f6; --card:#fff; --text:#1a1a1a; --muted:#666; --accent:#2d6cdf; --border:#e2e2e6;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#15161a; --card:#1f2024; --text:#eee; --muted:#999; --accent:#5b9bff; --border:#2c2d33; }
+  }
+  *{box-sizing:border-box;}
+  body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:24px;}
+  h1{margin:0 0 20px;}
+  #addBtn{background:var(--accent);color:#fff;border:none;padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:20px;}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px;}
+  .card img{width:100%;height:120px;object-fit:cover;border-radius:8px;margin-bottom:8px;background:var(--border);}
+  .card h3{margin:0 0 4px;font-size:16px;}
+  .card .status{display:inline-block;font-size:12px;color:var(--muted);margin-bottom:6px;}
+  .card p{margin:2px 0;font-size:13px;color:var(--muted);}
+  dialog{border:none;border-radius:12px;padding:20px;width:min(360px,90vw);background:var(--card);color:var(--text);}
+  dialog input, dialog textarea{width:100%;margin:6px 0;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);}
+  dialog button{margin-top:10px;padding:8px 14px;border-radius:6px;border:none;cursor:pointer;}
+  #saveBtn{background:var(--accent);color:#fff;}
+  #loading, #empty{color:var(--muted);margin-top:20px;}
+  #apiToken{border-color:#c9893a;}
+</style>
+</head>
+<body>
+
+<h1>📱 Phone Collection</h1>
+<button id="addBtn">+ Add phone</button>
+<div id="loading">Loading…</div>
+<div id="empty" style="display:none;">No phones yet — add one.</div>
+<div class="grid" id="grid"></div>
+
+<dialog id="dlg">
+  <h3>Add a phone</h3>
+  <input id="brand" placeholder="Brand">
+  <input id="model" placeholder="Model">
+  <input id="variant" placeholder="Variant / storage / color">
+  <input id="status" placeholder="Status (owned, project, sold...)">
+  <input id="price" placeholder="Price paid">
+  <input id="photoUrl" placeholder="Photo URL (optional)">
+  <textarea id="notes" placeholder="Notes" rows="2"></textarea>
+  <input id="apiToken" type="password" placeholder="Admin token">
+  <div>
+    <button id="cancelBtn">Cancel</button>
+    <button id="saveBtn">Save</button>
+  </div>
+</dialog>
+
+<script>
+  const API_URL = "https://script.google.com/macros/s/AKfycbzCJ4yDtFtpsQ1tVLfUFtxLwoph97GuE8Uq9lm8De-MYAn5c4Y2aDGJYwk60D95apqiWw/exec";
+
+  const grid = document.getElementById('grid');
+  const loading = document.getElementById('loading');
+  const empty = document.getElementById('empty');
+  const dlg = document.getElementById('dlg');
+  const tokenInput = document.getElementById('apiToken');
+
+  // remember the token locally so you don't retype it every time on your own device
+  tokenInput.value = localStorage.getItem('phoneApiToken') || '';
+
+  async function load() {
+    try {
+      const res = await fetch(API_URL);
+      const phones = await res.json();
+      loading.style.display = 'none';
+      grid.innerHTML = '';
+      if (!phones.length) { empty.style.display = 'block'; return; }
+      empty.style.display = 'none';
+      phones.forEach(p => {
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.innerHTML = `
+          ${p.PhotoURL ? `<img src="${p.PhotoURL}">` : ''}
+          <h3>${p.Brand || ''} ${p.Model || ''}</h3>
+          <span class="status">${p.Status || ''}</span>
+          <p>${p.Variant || ''}</p>
+          <p>${p.Price ? 'Paid: ' + p.Price : ''}</p>
+          <p>${p.Notes || ''}</p>
+        `;
+        grid.appendChild(card);
+      });
+    } catch (err) {
+      loading.textContent = 'Could not load — check API_URL.';
+    }
+  }
+
+  document.getElementById('addBtn').onclick = () => dlg.showModal();
+  document.getElementById('cancelBtn').onclick = () => dlg.close();
+
+  document.getElementById('saveBtn').onclick = async () => {
+    const token = tokenInput.value.trim();
+    if (!token) { alert('Enter the admin token.'); return; }
+    localStorage.setItem('phoneApiToken', token);
+
+    const body = new URLSearchParams({
+      brand: document.getElementById('brand').value,
+      model: document.getElementById('model').value,
+      variant: document.getElementById('variant').value,
+      status: document.getElementById('status').value,
+      price: document.getElementById('price').value,
+      photoUrl: document.getElementById('photoUrl').value,
+      notes: document.getElementById('notes').value,
+      token: token
+    });
+    const res = await fetch(API_URL, { method: 'POST', body });
+    const result = await res.json();
+    if (result.error) { alert('Error: ' + result.error); return; }
+    dlg.close();
+    ['brand','model','variant','status','price','photoUrl','notes'].forEach(id => document.getElementById(id).value = '');
+    loading.style.display = 'block';
+    loading.textContent = 'Loading…';
+    load();
+  };
+
+  load();
+</script>
+</body>
+</html>
