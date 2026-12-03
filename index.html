@@ -16,8 +16,10 @@
   h1{margin:0 0 20px;}
   .topbar{display:flex;gap:10px;flex-wrap:wrap;}
   #addBtn{background:var(--accent);color:#fff;border:none;padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px;}
-  #syncBtn{background:none;color:var(--accent);border:1px solid var(--accent);padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px;}
-  #syncBtn:disabled{opacity:0.5;cursor:default;}
+  #syncBtn,
+  #slotsBtn{background:none;color:var(--accent);border:1px solid var(--accent);padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px;}
+  #syncBtn:disabled,
+  #slotsBtn:disabled{opacity:0.5;cursor:default;}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;margin-top:20px;}
   .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;align-items:center;gap:12px;}
   .card img{width:90px;height:140px;flex-shrink:0;object-fit:contain;}
@@ -39,8 +41,8 @@
 <h1>Phone Collection</h1>
 <div class="topbar">
   <button id="addBtn">+ Add phone</button>
-  <button id="syncBtn">Update price tag</button>
-  <button id="slotsBtn">Manage tag slots</button>
+  <button id="syncBtn">Bluetooth: Update price tag</button>
+  <button id="slotsBtn">Bluetooth: Manage tag slots</button>
 </div>
 <div id="syncStatus"></div>
 <div id="slotsPanel"></div>
