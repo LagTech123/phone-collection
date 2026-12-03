@@ -14,7 +14,10 @@
   *{box-sizing:border-box;}
   body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:24px;}
   h1{margin:0 0 20px;}
+  .topbar{display:flex;gap:10px;flex-wrap:wrap;}
   #addBtn{background:var(--accent);color:#fff;border:none;padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px;}
+  #syncBtn{background:none;color:var(--accent);border:1px solid var(--accent);padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px;}
+  #syncBtn:disabled{opacity:0.5;cursor:default;}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;margin-top:20px;}
   .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;align-items:stretch;gap:12px;}
   .card img{width:90px;flex-shrink:0;align-self:stretch;object-fit:contain;}
@@ -28,12 +31,17 @@
   #saveBtn{background:var(--accent);color:#fff;}
   #loading, #empty{color:var(--muted);margin-top:20px;}
   #apiToken{border-color:#c9893a;}
+  #syncStatus{font-size:13px;color:var(--muted);margin-top:8px;}
 </style>
 </head>
 <body>
 
 <h1>📱 Phone Collection</h1>
-<button id="addBtn">+ Add phone</button>
+<div class="topbar">
+  <button id="addBtn">+ Add phone</button>
+  <button id="syncBtn">📡 Update price tag</button>
+</div>
+<div id="syncStatus"></div>
 <div id="loading">Loading…</div>
 <div id="empty" style="display:none;">No phones yet — add one.</div>
 <div class="grid" id="grid"></div>
@@ -62,8 +70,8 @@
   const empty = document.getElementById('empty');
   const dlg = document.getElementById('dlg');
   const tokenInput = document.getElementById('apiToken');
+  const syncStatus = document.getElementById('syncStatus');
 
-  // remember the token locally so you don't retype it every time on your own device
   tokenInput.value = localStorage.getItem('phoneApiToken') || '';
 
   async function load() {
@@ -120,9 +128,167 @@
     loading.style.display = 'block';
     loading.textContent = 'Loading…';
     load();
+    if (confirm('Phone added. Push the updated count to the price tag now?')) {
+      syncToTag();
+    }
   };
 
   load();
+
+  // ===================== Price tag sync (badge437 BLE protocol) =====================
+  // Service/characteristic 0x2446, see docs/PROTOCOL.md in steanlab/badge437.
+  // Pick a slot not used by anything else you've uploaded (e.g. your QR slide).
+  const TAG_SERVICE = 0x2446;
+  const STATS_SLOT = 1;
+
+  function crc32(bytes) {
+    if (!crc32.table) {
+      const t = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        t[n] = c >>> 0;
+      }
+      crc32.table = t;
+    }
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) crc = crc32.table[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  // Draws the stats card in natural landscape (480x176), then rotates it into
+  // the tag's storage format (176 wide x 480 tall, 44 bytes/line, 2 bits/pixel,
+  // codes black=0 white=1 yellow=2 red=3).
+  function buildStatsFrame(total, brandCounts) {
+    const W = 480, H = 176;
+    const canvas = document.createElement('canvas');
+    canvas.width = W; canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#000';
+    ctx.font = 'bold 72px sans-serif';
+    ctx.fillText(String(total), 24, 110);
+    ctx.font = '20px sans-serif';
+    ctx.fillText('phones', 24, 145);
+    ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(170, 12); ctx.lineTo(170, 164); ctx.stroke();
+    ctx.font = 'bold 24px sans-serif';
+    let y = 44;
+    brandCounts.slice(0, 4).forEach(([name, count]) => {
+      ctx.fillText(`${name}: ${count}x`, 190, y);
+      y += 38;
+    });
+
+    const sw = 176, sh = 480;
+    const sCanvas = document.createElement('canvas');
+    sCanvas.width = sw; sCanvas.height = sh;
+    const sCtx = sCanvas.getContext('2d');
+    sCtx.translate(sw, 0);
+    sCtx.rotate(Math.PI / 2);
+    sCtx.drawImage(canvas, 0, 0);
+    const img = sCtx.getImageData(0, 0, sw, sh).data;
+
+    const palette = [[0,0,0],[255,255,255],[230,200,40],[200,30,30]]; // black,white,yellow,red
+    const frame = new Uint8Array(sh * 44);
+    for (let yy = 0; yy < sh; yy++) {
+      for (let xb = 0; xb < 44; xb++) {
+        let byte = 0;
+        for (let p = 0; p < 4; p++) {
+          const xx = xb * 4 + p;
+          const idx = (yy * sw + xx) * 4;
+          const r = img[idx], g = img[idx+1], b = img[idx+2];
+          let best = 0, bestDist = Infinity;
+          for (let c = 0; c < 4; c++) {
+            const d = (r-palette[c][0])**2 + (g-palette[c][1])**2 + (b-palette[c][2])**2;
+            if (d < bestDist) { bestDist = d; best = c; }
+          }
+          byte = (byte << 2) | best;
+        }
+        frame[yy*44 + xb] = byte;
+      }
+    }
+    return frame;
+  }
+
+  async function syncToTag() {
+    syncStatus.textContent = 'Connecting…';
+    document.getElementById('syncBtn').disabled = true;
+    try {
+      const data = await (await fetch(API_URL)).json();
+      const total = data.length;
+      const counts = {};
+      data.forEach(p => { if (p.Brand) counts[p.Brand] = (counts[p.Brand] || 0) + 1; });
+      const brandCounts = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      const frame = buildStatsFrame(total, brandCounts);
+
+      const device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: 'OD-' }],
+        optionalServices: [TAG_SERVICE]
+      });
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(TAG_SERVICE);
+      const ch = await service.getCharacteristic(TAG_SERVICE);
+      await ch.startNotifications();
+
+      const waitFor = (prefix, timeoutMs = 20000) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { ch.removeEventListener('characteristicvaluechanged', handler); reject(new Error('timeout: ' + prefix)); }, timeoutMs);
+        function handler(e) {
+          const text = new TextDecoder().decode(e.target.value);
+          if (text.startsWith(prefix)) {
+            clearTimeout(timer);
+            ch.removeEventListener('characteristicvaluechanged', handler);
+            resolve(text);
+          }
+        }
+        ch.addEventListener('characteristicvaluechanged', handler);
+      });
+
+      syncStatus.textContent = 'Uploading…';
+      const crc = crc32(frame);
+      const start = new Uint8Array(12);
+      const dv = new DataView(start.buffer);
+      start[0] = 0x42; start[1] = STATS_SLOT;
+      dv.setUint32(2, frame.length, true);
+      dv.setUint32(6, crc, true);
+      start[10] = 8;  // win
+      start[11] = 0;  // fmt: raw
+      const readyP = waitFor('UP READY');
+      await ch.writeValueWithResponse(start);
+      const ready = await readyP;
+      const chunkSize = parseInt(ready.match(/chunk=(\d+)/)[1], 10);
+      const win = parseInt(ready.match(/win=(\d+)/)[1], 10);
+
+      let seq = 0;
+      for (let offset = 0; offset < frame.length; offset += chunkSize) {
+        const chunk = frame.slice(offset, offset + chunkSize);
+        const msg = new Uint8Array(3 + chunk.length);
+        msg[0] = 0x43; msg[1] = seq & 0xFF; msg[2] = (seq >> 8) & 0xFF;
+        msg.set(chunk, 3);
+        const isLast = offset + chunkSize >= frame.length;
+        const ackP = ((seq + 1) % win === 0 || isLast) ? waitFor('UP ACK') : null;
+        await ch.writeValueWithResponse(msg);
+        if (ackP) await ackP;
+        seq++;
+      }
+
+      syncStatus.textContent = 'Finishing…';
+      const okP = waitFor('UP OK');
+      await ch.writeValueWithResponse(new Uint8Array([0x44]));
+      await okP;
+
+      await ch.writeValueWithResponse(new Uint8Array([0x45, STATS_SLOT]));
+      syncStatus.textContent = 'Done — tag is redrawing (~30s).';
+      await device.gatt.disconnect();
+    } catch (err) {
+      console.error(err);
+      syncStatus.textContent = '';
+      alert('Could not reach the price tag. Please touch the tag with your phone (NFC) to wake it up, then try again.');
+    } finally {
+      document.getElementById('syncBtn').disabled = false;
+    }
+  }
+
+  document.getElementById('syncBtn').onclick = syncToTag;
 </script>
 </body>
 </html>
