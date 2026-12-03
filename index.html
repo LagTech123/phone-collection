@@ -282,7 +282,11 @@
     } catch (err) {
       console.error(err);
       syncStatus.textContent = '';
-      alert('Could not reach the price tag. Please touch the tag with your phone (NFC) to wake it up, then try again.');
+      if (err.name === 'NotFoundError') {
+        alert('Could not find the price tag. Please touch it with your phone (NFC) to wake it up, then try again.');
+      } else {
+        alert('Sync failed: ' + err.name + ': ' + err.message);
+      }
     } finally {
       document.getElementById('syncBtn').disabled = false;
     }
