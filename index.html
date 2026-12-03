@@ -230,14 +230,23 @@
       const ch = await service.getCharacteristic(TAG_SERVICE);
       await ch.startNotifications();
 
+      // Log every raw line the tag sends back, for debugging.
+      ch.addEventListener('characteristicvaluechanged', (e) => {
+        console.log('TAG >>', new TextDecoder().decode(e.target.value));
+      });
+
       const waitFor = (prefix, timeoutMs = 20000) => new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { ch.removeEventListener('characteristicvaluechanged', handler); reject(new Error('timeout: ' + prefix)); }, timeoutMs);
+        const timer = setTimeout(() => { ch.removeEventListener('characteristicvaluechanged', handler); reject(new Error('timeout waiting for ' + prefix)); }, timeoutMs);
         function handler(e) {
           const text = new TextDecoder().decode(e.target.value);
           if (text.startsWith(prefix)) {
             clearTimeout(timer);
             ch.removeEventListener('characteristicvaluechanged', handler);
             resolve(text);
+          } else if (text.startsWith('UP FAIL') || text.startsWith('slot ')) {
+            clearTimeout(timer);
+            ch.removeEventListener('characteristicvaluechanged', handler);
+            reject(new Error('Tag rejected it: ' + text));
           }
         }
         ch.addEventListener('characteristicvaluechanged', handler);
