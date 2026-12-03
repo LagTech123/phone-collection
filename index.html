@@ -19,8 +19,8 @@
   #syncBtn{background:none;color:var(--accent);border:1px solid var(--accent);padding:10px 16px;border-radius:8px;cursor:pointer;font-size:15px;}
   #syncBtn:disabled{opacity:0.5;cursor:default;}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;margin-top:20px;}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;align-items:stretch;gap:12px;}
-  .card img{width:90px;flex-shrink:0;align-self:stretch;object-fit:contain;}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px;display:flex;align-items:center;gap:12px;}
+  .card img{width:90px;height:140px;flex-shrink:0;object-fit:contain;}
   .card .info{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;}
   .card h3{margin:0 0 4px;font-size:16px;}
   .card .status{display:inline-block;font-size:12px;color:var(--muted);margin-bottom:6px;}
@@ -54,7 +54,7 @@
   <input id="model" placeholder="Model">
   <input id="variant" placeholder="Variant / storage / color">
   <input id="status" placeholder="Status (owned, project, sold...)">
-  <input id="price" placeholder="Price paid">
+  <input id="price" placeholder="Price paid (zł)">
   <input id="photoUrl" placeholder="Photo URL (optional)">
   <textarea id="notes" placeholder="Notes" rows="2"></textarea>
   <input id="apiToken" type="password" placeholder="Admin token">
@@ -94,7 +94,7 @@
             <h3>${p.Brand || ''} ${p.Model || ''}</h3>
             <span class="status">${p.Status || ''}</span>
             <p>${p.Variant || ''}</p>
-            <p>${p.Price ? 'Paid: ' + p.Price : ''}</p>
+            <p>${p.Price ? 'Paid: ' + p.Price + ' zł' : ''}</p>
             <p>${p.Notes || ''}</p>
           </div>
         `;
