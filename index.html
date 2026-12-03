@@ -94,7 +94,7 @@
             <h3>${p.Brand || ''} ${p.Model || ''}</h3>
             <span class="status">${p.Status || ''}</span>
             <p>${p.Variant || ''}</p>
-            <p>${p.Price ? 'Paid: ' + p.Price + ' zł' : ''}</p>
+            <p>${p.Price ? 'Paid: ' + p.Price + (String(p.Price).toLowerCase() === 'free' ? '' : ' zł') : ''}</p>
             <p>${p.Notes || ''}</p>
           </div>
         `;
