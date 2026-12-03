@@ -171,8 +171,11 @@
     ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(170, 12); ctx.lineTo(170, 164); ctx.stroke();
     ctx.font = 'bold 20px sans-serif';
-    const topLine = brandCounts.slice(0, 2).map(function(e) { return e[0] + ': ' + e[1] + 'x'; }).join('   ');
-    ctx.fillText(topLine, 188, 32);
+    let by = 34;
+    brandCounts.slice(0, 5).forEach(function(e) {
+      ctx.fillText(e[0] + ': ' + e[1] + 'x', 188, by);
+      by += 28;
+    });
 
     const qrSize = 90;
     const qrCanvas = document.createElement('canvas');
