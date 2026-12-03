@@ -66,7 +66,7 @@
   </div>
 </dialog>
 
-<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.1/build/qrcode.min.js" integrity="sha384-1c69a7903649cbb9919280117a4aeb8f45631054a1f5ad19f2ac46ae2fe44d300992047c86a0f5947b184a1dc9773462" crossorigin="anonymous"></script>
 <script>
   const API_URL = "https://script.google.com/macros/s/AKfycbzCJ4yDtFtpsQ1tVLfUFtxLwoph97GuE8Uq9lm8De-MYAn5c4Y2aDGJYwk60D95apqiWw/exec";
 
@@ -77,7 +77,23 @@
   const tokenInput = document.getElementById('apiToken');
   const syncStatus = document.getElementById('syncStatus');
 
-  tokenInput.value = localStorage.getItem('phoneApiToken') || '';
+  // The admin token is intentionally not stored in browser storage: any script on this
+  // origin (including third-party dependencies or injected data) could read it.
+  // Escaping untrusted API data before it reaches innerHTML prevents stored XSS.
+  function esc(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+    ));
+  }
+  // Only allow http(s) image URLs, never javascript:/data: or markup breakout.
+  function safeUrl(u) {
+    try {
+      const x = new URL(String(u || ''), location.href);
+      return (x.protocol === 'http:' || x.protocol === 'https:') ? x.href : '';
+    } catch (e) {
+      return '';
+    }
+  }
 
   async function load() {
     try {
@@ -88,16 +104,17 @@
       if (!phones.length) { empty.style.display = 'block'; return; }
       empty.style.display = 'none';
       phones.forEach(p => {
+        const photo = safeUrl(p.PhotoURL);
         const card = document.createElement('div');
         card.className = 'card';
         card.innerHTML = `
-          ${p.PhotoURL ? `<img src="${p.PhotoURL}">` : ''}
+          ${photo ? `<img src="${esc(photo)}" alt="">` : ''}
           <div class="info">
-            <h3>${p.Brand || ''} ${p.Model || ''}</h3>
-            <span class="status">${p.Status || ''}</span>
-            <p>${p.Variant || ''}</p>
-            <p>${p.Price ? 'Paid: ' + p.Price + (String(p.Price).toLowerCase() === 'free' ? '' : ' zł') : ''}</p>
-            <p>${p.Notes || ''}</p>
+            <h3>${esc(p.Brand)} ${esc(p.Model)}</h3>
+            <span class="status">${esc(p.Status)}</span>
+            <p>${esc(p.Variant)}</p>
+            <p>${p.Price ? 'Paid: ' + esc(p.Price) + (String(p.Price).toLowerCase() === 'free' ? '' : ' zł') : ''}</p>
+            <p>${esc(p.Notes)}</p>
           </div>
         `;
         grid.appendChild(card);
@@ -113,7 +130,7 @@
   document.getElementById('saveBtn').onclick = async () => {
     const token = tokenInput.value.trim();
     if (!token) { alert('Enter the admin token.'); return; }
-    localStorage.setItem('phoneApiToken', token);
+    // No persistence: the token is held only in this input for the current page session.
 
     const body = new URLSearchParams({
       brand: document.getElementById('brand').value,
