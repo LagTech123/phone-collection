@@ -62,6 +62,7 @@
   </div>
 </dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
 <script>
   const API_URL = "https://script.google.com/macros/s/AKfycbzCJ4yDtFtpsQ1tVLfUFtxLwoph97GuE8Uq9lm8De-MYAn5c4Y2aDGJYwk60D95apqiWw/exec";
 
@@ -154,7 +155,7 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  function buildStatsFrame(total, brandCounts) {
+  async function buildStatsFrame(total, brandCounts) {
     const W = 480, H = 176;
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = H;
@@ -167,12 +168,14 @@
     ctx.fillText('phones', 24, 145);
     ctx.strokeStyle = '#000'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(170, 12); ctx.lineTo(170, 164); ctx.stroke();
-    ctx.font = 'bold 24px sans-serif';
-    let y = 44;
-    brandCounts.slice(0, 4).forEach(([name, count]) => {
-      ctx.fillText(name + ': ' + count + 'x', 190, y);
-      y += 38;
-    });
+    ctx.font = 'bold 20px sans-serif';
+    const topLine = brandCounts.slice(0, 2).map(function(e) { return e[0] + ': ' + e[1] + 'x'; }).join('   ');
+    ctx.fillText(topLine, 188, 32);
+
+    const qrSize = 140;
+    const qrCanvas = document.createElement('canvas');
+    await QRCode.toCanvas(qrCanvas, 'https://lagtech123.github.io/phone-collection/', { width: qrSize, margin: 1 });
+    ctx.drawImage(qrCanvas, W - qrSize - 10, H - qrSize - 8, qrSize, qrSize);
 
     const sw = 176, sh = 480;
     const sCanvas = document.createElement('canvas');
@@ -243,7 +246,7 @@
       const counts = {};
       data.forEach(p => { if (p.Brand) counts[p.Brand] = (counts[p.Brand] || 0) + 1; });
       const brandCounts = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-      const frame = buildStatsFrame(total, brandCounts);
+      const frame = await buildStatsFrame(total, brandCounts);
 
       device = await navigator.bluetooth.requestDevice({
         filters: [{ namePrefix: 'OD-' }],
