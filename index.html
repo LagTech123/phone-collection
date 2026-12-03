@@ -36,14 +36,14 @@
 </head>
 <body>
 
-<h1>📱 Phone Collection</h1>
+<h1>Phone Collection</h1>
 <div class="topbar">
   <button id="addBtn">+ Add phone</button>
-  <button id="syncBtn">📡 Update price tag</button>
+  <button id="syncBtn">Update price tag</button>
 </div>
 <div id="syncStatus"></div>
-<div id="loading">Loading…</div>
-<div id="empty" style="display:none;">No phones yet — add one.</div>
+<div id="loading">Loading...</div>
+<div id="empty" style="display:none;">No phones yet - add one.</div>
 <div class="grid" id="grid"></div>
 
 <dialog id="dlg">
@@ -98,7 +98,7 @@
         grid.appendChild(card);
       });
     } catch (err) {
-      loading.textContent = 'Could not load — check API_URL.';
+      loading.textContent = 'Could not load - check API_URL.';
     }
   }
 
@@ -126,7 +126,7 @@
     dlg.close();
     ['brand','model','variant','status','price','photoUrl','notes'].forEach(id => document.getElementById(id).value = '');
     loading.style.display = 'block';
-    loading.textContent = 'Loading…';
+    loading.textContent = 'Loading...';
     load();
     if (confirm('Phone added. Push the updated count to the price tag now?')) {
       syncToTag();
@@ -136,8 +136,6 @@
   load();
 
   // ===================== Price tag sync (badge437 BLE protocol) =====================
-  // Service/characteristic 0x2446, see docs/PROTOCOL.md in steanlab/badge437.
-  // Pick a slot not used by anything else you've uploaded (e.g. your QR slide).
   const TAG_SERVICE = 0x2446;
   const STATS_SLOT = 1;
 
@@ -156,9 +154,6 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
-  // Draws the stats card in natural landscape (480x176), then rotates it into
-  // the tag's storage format (176 wide x 480 tall, 44 bytes/line, 2 bits/pixel,
-  // codes black=0 white=1 yellow=2 red=3).
   function buildStatsFrame(total, brandCounts) {
     const W = 480, H = 176;
     const canvas = document.createElement('canvas');
@@ -175,7 +170,7 @@
     ctx.font = 'bold 24px sans-serif';
     let y = 44;
     brandCounts.slice(0, 4).forEach(([name, count]) => {
-      ctx.fillText(`${name}: ${count}x`, 190, y);
+      ctx.fillText(name + ': ' + count + 'x', 190, y);
       y += 38;
     });
 
@@ -199,7 +194,7 @@
           const r = img[idx], g = img[idx+1], b = img[idx+2];
           let best = 0, bestDist = Infinity;
           for (let c = 0; c < 4; c++) {
-            const d = (r-palette[c][0])**2 + (g-palette[c][1])**2 + (b-palette[c][2])**2;
+            const d = (r-palette[c][0])*(r-palette[c][0]) + (g-palette[c][1])*(g-palette[c][1]) + (b-palette[c][2])*(b-palette[c][2]);
             if (d < bestDist) { bestDist = d; best = c; }
           }
           byte = (byte << 2) | best;
@@ -211,8 +206,9 @@
   }
 
   async function syncToTag() {
-    syncStatus.textContent = 'Connecting…';
+    syncStatus.textContent = 'Connecting...';
     document.getElementById('syncBtn').disabled = true;
+    let ch;
     try {
       const data = await (await fetch(API_URL)).json();
       const total = data.length;
@@ -227,7 +223,8 @@
       });
       const server = await device.gatt.connect();
       const service = await server.getPrimaryService(TAG_SERVICE);
-      const ch = await service.getCharacteristic(TAG_SERVICE);
+      ch = await service.getCharacteristic(TAG_SERVICE);
+      console.log('Characteristic properties:', JSON.stringify(ch.properties));
       await ch.startNotifications();
 
       // Log every raw line the tag sends back, for debugging.
@@ -235,8 +232,12 @@
         console.log('TAG >>', new TextDecoder().decode(e.target.value));
       });
 
-      const waitFor = (prefix, timeoutMs = 20000) => new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { ch.removeEventListener('characteristicvaluechanged', handler); reject(new Error('timeout waiting for ' + prefix)); }, timeoutMs);
+      const waitFor = (prefix, timeoutMs) => new Promise((resolve, reject) => {
+        timeoutMs = timeoutMs || 20000;
+        const timer = setTimeout(() => {
+          ch.removeEventListener('characteristicvaluechanged', handler);
+          reject(new Error('timeout waiting for ' + prefix));
+        }, timeoutMs);
         function handler(e) {
           const text = new TextDecoder().decode(e.target.value);
           if (text.startsWith(prefix)) {
@@ -252,7 +253,17 @@
         ch.addEventListener('characteristicvaluechanged', handler);
       });
 
-      syncStatus.textContent = 'Uploading…';
+      const writeFn = ch.writeValueWithResponse ? ch.writeValueWithResponse.bind(ch) : ch.writeValue.bind(ch);
+
+      syncStatus.textContent = 'Checking connection...';
+      try {
+        const statusP = waitFor('STATUS', 6000).catch(e => { console.warn('No STATUS reply:', e.message); return null; });
+        await writeFn(new Uint8Array([0x02]));
+        const st = await statusP;
+        if (st) console.log('TAG status OK:', st);
+      } catch (e) { console.warn('Status check error (continuing anyway):', e); }
+
+      syncStatus.textContent = 'Uploading...';
       const crc = crc32(frame);
       const start = new Uint8Array(12);
       const dv = new DataView(start.buffer);
@@ -262,7 +273,7 @@
       start[10] = 8;  // win
       start[11] = 0;  // fmt: raw
       const readyP = waitFor('UP READY');
-      await ch.writeValueWithResponse(start);
+      await writeFn(start);
       const ready = await readyP;
       const chunkSize = parseInt(ready.match(/chunk=(\d+)/)[1], 10);
       const win = parseInt(ready.match(/win=(\d+)/)[1], 10);
@@ -275,19 +286,19 @@
         msg.set(chunk, 3);
         const isLast = offset + chunkSize >= frame.length;
         const ackP = ((seq + 1) % win === 0 || isLast) ? waitFor('UP ACK') : null;
-        await ch.writeValueWithResponse(msg);
+        await writeFn(msg);
         if (ackP) await ackP;
         seq++;
       }
 
-      syncStatus.textContent = 'Finishing…';
+      syncStatus.textContent = 'Finishing...';
       const okP = waitFor('UP OK');
-      await ch.writeValueWithResponse(new Uint8Array([0x44]));
+      await writeFn(new Uint8Array([0x44]));
       await okP;
 
-      await ch.writeValueWithResponse(new Uint8Array([0x45, STATS_SLOT]));
-      syncStatus.textContent = 'Done — tag is redrawing (~30s).';
-      await device.gatt.disconnect();
+      await writeFn(new Uint8Array([0x45, STATS_SLOT]));
+      syncStatus.textContent = 'Done - tag is redrawing (about 30s).';
+      setTimeout(() => device.gatt.disconnect(), 2000);
     } catch (err) {
       console.error(err);
       syncStatus.textContent = '';
