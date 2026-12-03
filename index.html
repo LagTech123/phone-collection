@@ -208,7 +208,35 @@
   async function syncToTag() {
     syncStatus.textContent = 'Connecting...';
     document.getElementById('syncBtn').disabled = true;
-    let ch;
+    let device, ch, rxBuffer = '';
+
+    function waitForText(requiredSubstr, timeoutMs) {
+      timeoutMs = timeoutMs || 20000;
+      return new Promise((resolve, reject) => {
+        const t0 = Date.now();
+        const iv = setInterval(() => {
+          if (rxBuffer.includes(requiredSubstr)) {
+            const text = rxBuffer;
+            rxBuffer = '';
+            clearInterval(iv);
+            resolve(text);
+            return;
+          }
+          if (rxBuffer.includes('UP FAIL') || rxBuffer.includes('no room for')) {
+            const text = rxBuffer;
+            rxBuffer = '';
+            clearInterval(iv);
+            reject(new Error('Tag rejected it: ' + text));
+            return;
+          }
+          if (Date.now() - t0 > timeoutMs) {
+            clearInterval(iv);
+            reject(new Error('timeout waiting for "' + requiredSubstr + '"; received so far: ' + JSON.stringify(rxBuffer)));
+          }
+        }, 100);
+      });
+    }
+
     try {
       const data = await (await fetch(API_URL)).json();
       const total = data.length;
@@ -217,7 +245,7 @@
       const brandCounts = Object.entries(counts).sort((a, b) => b[1] - a[1]);
       const frame = buildStatsFrame(total, brandCounts);
 
-      const device = await navigator.bluetooth.requestDevice({
+      device = await navigator.bluetooth.requestDevice({
         filters: [{ namePrefix: 'OD-' }],
         optionalServices: [TAG_SERVICE]
       });
@@ -227,41 +255,20 @@
       console.log('Characteristic properties:', JSON.stringify(ch.properties));
       await ch.startNotifications();
 
-      // Log every raw line the tag sends back, for debugging.
       ch.addEventListener('characteristicvaluechanged', (e) => {
-        console.log('TAG >>', new TextDecoder().decode(e.target.value));
-      });
-
-      const waitFor = (prefix, timeoutMs) => new Promise((resolve, reject) => {
-        timeoutMs = timeoutMs || 20000;
-        const timer = setTimeout(() => {
-          ch.removeEventListener('characteristicvaluechanged', handler);
-          reject(new Error('timeout waiting for ' + prefix));
-        }, timeoutMs);
-        function handler(e) {
-          const text = new TextDecoder().decode(e.target.value);
-          if (text.startsWith(prefix)) {
-            clearTimeout(timer);
-            ch.removeEventListener('characteristicvaluechanged', handler);
-            resolve(text);
-          } else if (text.startsWith('UP FAIL') || text.startsWith('slot ')) {
-            clearTimeout(timer);
-            ch.removeEventListener('characteristicvaluechanged', handler);
-            reject(new Error('Tag rejected it: ' + text));
-          }
-        }
-        ch.addEventListener('characteristicvaluechanged', handler);
+        const t = new TextDecoder().decode(e.target.value);
+        rxBuffer += t;
+        console.log('TAG >>', JSON.stringify(t));
       });
 
       const writeFn = ch.writeValueWithResponse ? ch.writeValueWithResponse.bind(ch) : ch.writeValue.bind(ch);
 
       syncStatus.textContent = 'Checking connection...';
       try {
-        const statusP = waitFor('STATUS', 6000).catch(e => { console.warn('No STATUS reply:', e.message); return null; });
         await writeFn(new Uint8Array([0x02]));
-        const st = await statusP;
-        if (st) console.log('TAG status OK:', st);
-      } catch (e) { console.warn('Status check error (continuing anyway):', e); }
+        const st = await waitForText('STATUS', 6000);
+        console.log('TAG status OK:', st);
+      } catch (e) { console.warn('Status check error (continuing anyway):', e.message); }
 
       syncStatus.textContent = 'Uploading...';
       const crc = crc32(frame);
@@ -272,9 +279,8 @@
       dv.setUint32(6, crc, true);
       start[10] = 8;  // win
       start[11] = 0;  // fmt: raw
-      const readyP = waitFor('UP READY');
       await writeFn(start);
-      const ready = await readyP;
+      const ready = await waitForText('chunk=');
       const chunkSize = parseInt(ready.match(/chunk=(\d+)/)[1], 10);
       const win = parseInt(ready.match(/win=(\d+)/)[1], 10);
 
@@ -285,20 +291,17 @@
         msg[0] = 0x43; msg[1] = seq & 0xFF; msg[2] = (seq >> 8) & 0xFF;
         msg.set(chunk, 3);
         const isLast = offset + chunkSize >= frame.length;
-        const ackP = ((seq + 1) % win === 0 || isLast) ? waitFor('UP ACK') : null;
         await writeFn(msg);
-        if (ackP) await ackP;
         seq++;
+        if (seq % win === 0 || isLast) await waitForText('UP ACK');
       }
 
       syncStatus.textContent = 'Finishing...';
-      const okP = waitFor('UP OK');
       await writeFn(new Uint8Array([0x44]));
-      await okP;
+      await waitForText('UP OK');
 
       await writeFn(new Uint8Array([0x45, STATS_SLOT]));
       syncStatus.textContent = 'Done - tag is redrawing (about 30s).';
-      setTimeout(() => device.gatt.disconnect(), 2000);
     } catch (err) {
       console.error(err);
       syncStatus.textContent = '';
@@ -307,7 +310,14 @@
       } else {
         alert('Sync failed: ' + err.name + ': ' + err.message);
       }
+      // best-effort: cancel any half-finished upload so the tag isn't left in a stuck state
+      if (ch) {
+        try { await ch.writeValueWithResponse(new Uint8Array([0x49])); } catch (e) { /* ignore */ }
+      }
     } finally {
+      if (device && device.gatt && device.gatt.connected) {
+        try { device.gatt.disconnect(); } catch (e) { /* ignore */ }
+      }
       document.getElementById('syncBtn').disabled = false;
     }
   }
